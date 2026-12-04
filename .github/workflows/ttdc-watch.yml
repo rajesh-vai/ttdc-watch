@@ -2,7 +2,7 @@ name: TTDC Ooty Suite watch
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # every 30 min (UTC; GitHub may delay runs a few minutes)
+    - cron: "7,37 * * * *"   # every 30 min at :07 and :37 (GitHub may delay runs a few minutes)
   workflow_dispatch:          # lets you run it manually with the "Run workflow" button
 
 jobs:
@@ -11,9 +11,8 @@ jobs:
     timeout-minutes: 3
     env:
       HOTEL: HTNOOTY
-      ROOM: SUITE
-      CHECKIN: "2026-12-14"
-      CHECKOUT: "2026-12-15"
+      CHECKIN: "2026-12-21"
+      CHECKOUT: "2026-12-22"
       STOP_AFTER: "2026-12-21"
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
     steps:
@@ -46,15 +45,40 @@ jobs:
             echo "Unexpected response: $resp"; exit 1
           fi
 
-          count=$(echo "$avail" | jq --arg r "$ROOM" '[.[] | select(.roomCode==$r) | .availableCount] | first // 0')
-          echo "$ROOM available: $count"
+          # Any room type is fine: total rooms free, and a readable list of which ones
+          count=$(echo "$avail" | jq '[.[] | .availableCount // 0] | add // 0')
+          rooms=$(echo "$avail" | jq -r '
+            {"SUITE":"Suite","PENT":"Pent House","DLX":"Deluxe Double","PDBR":"Premium Double",
+             "PDLX":"Premium Deluxe Double","DBR":"Double"} as $n
+            | [.[] | select((.availableCount // 0) > 0) | "\($n[.roomCode] // .roomCode): \(.availableCount)"]
+            | join(", ")')
+          echo "Rooms available (total): $count"
+          echo "Breakdown: ${rooms:-none}"
 
           if [ "$count" -gt 0 ]; then
             curl -sS -m 15 \
-              -H "Title: TTDC Ooty Suite AVAILABLE ($count)" \
+              -H "Title: TTDC Ooty room AVAILABLE ($count)" \
               -H "Priority: urgent" \
               -H "Tags: rotating_light" \
               -H "Click: https://www.ttdcbooking.com/hotels/$HOTEL?checkin=$CHECKIN&checkout=$CHECKOUT&adults=3&children=1" \
-              -d "Suite open for $CHECKIN to $CHECKOUT at Hotel Tamil Nadu Ooty. Tap to book." \
+              -d "Open for $CHECKIN to $CHECKOUT at Hotel Tamil Nadu Ooty: $rooms. Tap to book." \
+              "https://ntfy.sh/$NTFY_TOPIC"
+          else
+            # Heartbeat: silent, low-priority note so you know the job is running
+            curl -sS -m 15 \
+              -H "Title: TTDC watch: still sold out" \
+              -H "Priority: min" \
+              -H "Tags: hourglass" \
+              -d "Checked $(TZ=Asia/Kolkata date '+%d %b %I:%M %p') IST for $CHECKIN to $CHECKOUT. No rooms yet." \
               "https://ntfy.sh/$NTFY_TOPIC"
           fi
+
+      - name: Alert if the check failed
+        if: failure()
+        run: |
+          curl -sS -m 15 \
+            -H "Title: TTDC watch FAILED" \
+            -H "Priority: high" \
+            -H "Tags: warning" \
+            -d "The check could not read TTDC availability. Open GitHub Actions to see the log." \
+            "https://ntfy.sh/$NTFY_TOPIC"
