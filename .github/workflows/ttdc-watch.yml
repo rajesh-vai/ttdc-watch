@@ -12,8 +12,8 @@ jobs:
     env:
       HOTEL: HTNOOTY
       ROOM: SUITE
-      CHECKIN: "2026-12-21"
-      CHECKOUT: "2026-12-22"
+      CHECKIN: "2026-12-14"
+      CHECKOUT: "2026-12-15"
       STOP_AFTER: "2026-12-21"
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
     steps:
