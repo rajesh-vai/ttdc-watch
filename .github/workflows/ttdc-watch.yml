@@ -1,0 +1,60 @@
+name: TTDC Ooty Suite watch
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # every 30 min (UTC; GitHub may delay runs a few minutes)
+  workflow_dispatch:          # lets you run it manually with the "Run workflow" button
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      HOTEL: HTNOOTY
+      ROOM: SUITE
+      CHECKIN: "2026-12-21"
+      CHECKOUT: "2026-12-22"
+      STOP_AFTER: "2026-12-21"
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+    steps:
+      - name: Stop after the stay date
+        run: |
+          today=$(TZ=Asia/Kolkata date +%F)
+          if [[ "$today" > "$STOP_AFTER" || "$today" == "$STOP_AFTER" ]]; then
+            echo "Watch period over ($today). Disable this workflow."; echo "DONE=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Check availability
+        if: env.DONE != '1'
+        run: |
+          body=$(jq -n --arg c "$CHECKIN" --arg o "$CHECKOUT" '{
+            query: "query($c:String!,$o:String!){hotels{hotelCode availability(checkin:$c,checkout:$o){roomCode availableCount}}}",
+            variables: {c:$c, o:$o}}')
+
+          resp=$(curl -sS --fail -m 30 -X POST https://api.ttdcbooking.com/graphql \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json' \
+            -H 'x-ttdc-client: web' \
+            -H 'origin: https://www.ttdcbooking.com' \
+            -H 'referer: https://www.ttdcbooking.com/' \
+            -H 'user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' \
+            -d "$body")
+
+          avail=$(echo "$resp" | jq -c --arg h "$HOTEL" '.data.hotels[] | select(.hotelCode==$h) | .availability')
+          echo "Availability: $avail"
+          if [ -z "$avail" ] || [ "$avail" = "null" ]; then
+            echo "Unexpected response: $resp"; exit 1
+          fi
+
+          count=$(echo "$avail" | jq --arg r "$ROOM" '[.[] | select(.roomCode==$r) | .availableCount] | first // 0')
+          echo "$ROOM available: $count"
+
+          if [ "$count" -gt 0 ]; then
+            curl -sS -m 15 \
+              -H "Title: TTDC Ooty Suite AVAILABLE ($count)" \
+              -H "Priority: urgent" \
+              -H "Tags: rotating_light" \
+              -H "Click: https://www.ttdcbooking.com/hotels/$HOTEL?checkin=$CHECKIN&checkout=$CHECKOUT&adults=3&children=1" \
+              -d "Suite open for $CHECKIN to $CHECKOUT at Hotel Tamil Nadu Ooty. Tap to book." \
+              "https://ntfy.sh/$NTFY_TOPIC"
+          fi
