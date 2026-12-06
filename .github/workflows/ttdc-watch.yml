@@ -10,7 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
-      HOTELS: "HTNOOTY HTNOOTY2"   # hotel codes to watch, separated by spaces
+      HOTELS: "HTNOOTY"            # hotel codes to watch, separated by spaces
+      ROOMS: ""                   # room codes to watch (space-separated); empty "" = any room
+      PRIORITY_ROOMS: "SUITE"     # these get the URGENT alert; other rooms get a normal alert
       CHECKIN: "2026-12-21"
       CHECKOUT: "2026-12-22"
       STOP_AFTER: "2026-12-21"
@@ -49,6 +51,9 @@ jobs:
             fi
 
             name=$(echo "$h" | jq -r '"\(.title), \(.city)"')
+            # Keep only the watched room types (all rooms if ROOMS is empty)
+            h=$(echo "$h" | jq -c --arg r "$ROOMS" '($r | split(" ") | map(select(. != ""))) as $w
+              | .availability |= map(select(($w | length) == 0 or (.roomCode as $c | $w | index($c))))')
             count=$(echo "$h" | jq '[.availability[] | .availableCount // 0] | add // 0')
             # Readable list of free rooms, using the room names from the API
             rooms=$(echo "$h" | jq -r '
@@ -61,10 +66,18 @@ jobs:
 
             if [ "$count" -gt 0 ]; then
               found_any=1
+              # Is any priority room (e.g. Suite) among the free ones?
+              prio=$(echo "$h" | jq --arg p "$PRIORITY_ROOMS" '($p | split(" ") | map(select(. != ""))) as $w
+                | [.availability[] | select((.availableCount // 0) > 0) | select(.roomCode as $c | $w | index($c))] | length')
+              if [ "$prio" -gt 0 ]; then
+                title="SUITE AVAILABLE: $name"; priority="urgent"; tags="rotating_light"
+              else
+                title="Room available (not Suite): $name ($count)"; priority="high"; tags="bell"
+              fi
               curl -sS -m 15 \
-                -H "Title: TTDC room AVAILABLE: $name ($count)" \
-                -H "Priority: urgent" \
-                -H "Tags: rotating_light" \
+                -H "Title: $title" \
+                -H "Priority: $priority" \
+                -H "Tags: $tags" \
                 -H "Click: https://www.ttdcbooking.com/hotels/$HOTEL?checkin=$CHECKIN&checkout=$CHECKOUT&adults=3&children=1" \
                 -d "Open for $CHECKIN to $CHECKOUT at $name: $rooms. Tap to book." \
                 "https://ntfy.sh/$NTFY_TOPIC"
